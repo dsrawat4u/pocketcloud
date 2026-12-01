@@ -52,9 +52,10 @@ export default async (req) => {
       const now = Date.now();
       let pending = 0;
 
-      // Opportunistically prune expired messages
+      // Opportunistically prune expired messages (key ends with <seq>-<ts>-<nonce>)
       for (const blob of listed.blobs || []) {
-        const tsPart = Number(blob.key.split('/').pop()?.split('-')[0] || 0);
+        const parts = blob.key.split('/').pop()?.split('-') || [];
+        const tsPart = Number(parts[1] || parts[0] || 0);
         if (tsPart && now - tsPart > MESSAGE_TTL_MS) {
           await store.delete(blob.key).catch(() => {});
         } else {
@@ -90,7 +91,7 @@ export default async (req) => {
 
       const seq = String(url.searchParams.get('seq') || '0').replace(/[^0-9]/g, '').padStart(10, '0');
       const nonce = crypto.randomUUID().slice(0, 8);
-      const key = `msg/${vault}/${to}/${clientId}/${Date.now()}-${seq}-${nonce}`;
+      const key = `msg/${vault}/${to}/${clientId}/${seq}-${Date.now()}-${nonce}`;
       await store.set(key, rawText);
       return json({ ok: true, key });
     }
@@ -116,8 +117,8 @@ export default async (req) => {
       for (const key of keys) {
         const parts = key.split('/');
         const senderClientId = parts[3];
-        const filePart = parts[4] || '';
-        const tsPart = Number(filePart.split('-')[0] || 0);
+        const fileParts = (parts[4] || '').split('-');
+        const tsPart = Number(fileParts[1] || fileParts[0] || 0);
         if (tsPart && now - tsPart > MESSAGE_TTL_MS) {
           await store.delete(key).catch(() => {});
           continue;

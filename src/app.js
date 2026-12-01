@@ -170,6 +170,9 @@ async function startHomeVault() {
     });
 
     const store = await ensureVaultStore();
+    if (state.remoteSession) {
+      disconnectRemoteVault();
+    }
     if (state.vaultSession) {
       state.vaultSession.stop();
     }
@@ -265,6 +268,7 @@ async function linkLocalDirectory() {
     await state.vaultStore.init();
     if (state.vaultSession) {
       state.vaultSession.vaultStore = state.vaultStore;
+      state.vaultSession.notifyClientsUpdated();
     }
     appendVaultLog(`Linked local folder: ${dirHandle.name}`);
     await refreshLocalVaultUI();
@@ -324,6 +328,7 @@ async function handleLocalVaultUploads(files) {
     appendVaultLog(`Added local file: ${file.name}`);
   }
   await refreshLocalVaultUI();
+  state.vaultSession?.notifyClientsUpdated();
   showToast(`Saved ${files.length} file(s) to Home Vault`);
 }
 
@@ -417,6 +422,9 @@ async function connectToRemoteVault() {
   try {
     const netConfig = getNetConfig();
     const { normalizedName, peerId, authKeyBytes, relayKeyBytes } = await deriveVaultSecrets(vaultName, password);
+    if (state.vaultSession?.peerId === peerId) {
+      stopHomeVault();
+    }
     if (state.remoteSession) {
       state.remoteSession.disconnect();
     }
@@ -428,6 +436,9 @@ async function connectToRemoteVault() {
       enableRelay: netConfig.enableRelay !== false,
       clientName: detectDeviceLabel(),
       netConfig,
+      onVaultUpdated: () => {
+        refreshRemoteFolder(state.currentFolder).catch(() => {});
+      },
       onStatus: ({ state: s, message, storageStats, latencyMs }) => {
         setGlobalStatus(s === 'connected' ? 'connected' : s, message || s);
         if (storageStats) {

@@ -306,6 +306,7 @@ export class VaultHostSession {
         break;
       }
       case MSG.LIST_FILES: {
+        await this.vaultStore.refreshFromDriver?.();
         const listing = await this.vaultStore.list(msg.folder || '/');
         conn.send(JSON.stringify({ type: MSG.FILES_LIST, requestId: msg.requestId, ...listing }));
         break;
@@ -416,6 +417,18 @@ export class VaultHostSession {
     }
   }
 
+  notifyClientsUpdated() {
+    for (const [conn, ctx] of this.clients.entries()) {
+      if (ctx.authenticated && conn.open) {
+        try {
+          conn.send(JSON.stringify({ type: MSG.VAULT_UPDATED }));
+        } catch {
+          // Ignore send errors on closing connections
+        }
+      }
+    }
+  }
+
   stop() {
     this.destroyed = true;
     clearTimeout(this.reconnectTimer);
@@ -448,7 +461,16 @@ export class VaultHostSession {
  * Remote Client session — connects to an online Home Vault and runs RPC + chunked file transfers.
  */
 export class RemoteClientSession {
-  constructor({ targetPeerId, authKeyBytes, relayKeyBytes = null, enableRelay = true, clientName, netConfig, onStatus }) {
+  constructor({
+    targetPeerId,
+    authKeyBytes,
+    relayKeyBytes = null,
+    enableRelay = true,
+    clientName,
+    netConfig,
+    onStatus,
+    onVaultUpdated
+  }) {
     this.targetPeerId = targetPeerId;
     this.authKeyBytes = authKeyBytes;
     this.relayKeyBytes = relayKeyBytes;
@@ -456,6 +478,7 @@ export class RemoteClientSession {
     this.clientName = clientName || 'Remote Browser';
     this.netConfig = netConfig || {};
     this.onStatus = onStatus || (() => {});
+    this.onVaultUpdated = onVaultUpdated || (() => {});
 
     this.peer = null;
     this.conn = null;
@@ -657,6 +680,11 @@ export class RemoteClientSession {
   }
 
   routeMessage(msg) {
+    if (msg.type === MSG.VAULT_UPDATED) {
+      this.onVaultUpdated();
+      return;
+    }
+
     if (msg.type === MSG.PONG) {
       this.onStatus({ state: 'connected', storageStats: msg.storageStats, latencyMs: Date.now() - msg.ts });
       return;
