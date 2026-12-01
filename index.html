@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090b10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PocketCloud" />
+    <title>PocketCloud — Personal Device Cloud</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/assets/icon.svg" />
+    <link rel="apple-touch-icon" href="/assets/icon-192.png" />
+    <link rel="stylesheet" href="/styles/app.css" />
+    <script defer src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <script type="module" src="/src/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/assets/icon.svg" alt="PocketCloud" />
+          <div>
+            <h1>PocketCloud</h1>
+            <small>Personal zero-server-cost device cloud</small>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div class="pill" id="globalStatusPill">
+            <span class="dot" id="globalStatusDot"></span>
+            <span id="globalStatusText">Ready</span>
+          </div>
+          <button class="btn btn-sm" id="openSettingsBtn" type="button">Network / TURN</button>
+          <button class="btn btn-sm" id="openGuideBtn" type="button">Setup Guide</button>
+        </div>
+      </header>
+
+      <div class="mode-tabs" role="tablist">
+        <button class="mode-tab active" id="tabRemote" type="button">
+          <strong>Remote Access</strong>
+          <span>Use from your laptop or phone anywhere</span>
+        </button>
+        <button class="mode-tab" id="tabVault" type="button">
+          <strong>Home Vault (Storage Device)</strong>
+          <span>Keep open on old iPhone, iPad, or Android tablet</span>
+        </button>
+      </div>
+
+      <!-- REMOTE CLIENT VIEW -->
+      <section id="remoteView">
+        <div class="card" id="remoteConnectCard">
+          <h2 class="card-title">Connect to a Home Vault</h2>
+          <div id="savedVaultsList" class="saved-vaults hidden"></div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="remoteVaultName">Vault Name</label>
+              <input class="input" id="remoteVaultName" placeholder="e.g. home-iphone or home-tablet" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="remotePassword">Master Password</label>
+              <input class="input" id="remotePassword" type="password" placeholder="At least 4 characters" />
+            </div>
+          </div>
+          <div class="row-wrap" style="margin-top: 12px; justify-content: space-between;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="rememberVaultCheck" checked />
+              Save vault shortcut on this device
+            </label>
+            <button class="btn btn-primary" id="connectVaultBtn" type="button">Connect to Vault</button>
+          </div>
+          <div class="notice" style="margin-top: 12px;">
+            Files stream encrypted directly between this device and your home device over WebRTC P2P — nothing is stored on Netlify or GitHub.
+          </div>
+        </div>
+
+        <div id="remoteBrowserArea" class="hidden">
+          <div class="card">
+            <div class="toolbar">
+              <div>
+                <strong id="connectedVaultTitle">Connected Vault</strong>
+                <div style="font-size: 0.78rem; color: var(--muted);" id="connectedVaultStats">Calculating storage...</div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm" id="remoteRefreshBtn" type="button">Refresh</button>
+                <button class="btn btn-sm btn-danger" id="disconnectVaultBtn" type="button">Disconnect</button>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <div class="breadcrumbs" id="remoteBreadcrumbs"></div>
+              <div class="row-wrap">
+                <input class="input" id="remoteSearchInput" placeholder="Filter files..." style="width: 170px; padding: 7px 10px;" />
+                <button class="btn btn-sm" id="remoteViewToggleBtn" type="button">List View</button>
+                <button class="btn btn-sm" id="remoteNewFolderBtn" type="button">+ Folder</button>
+                <label class="btn btn-sm btn-primary" style="cursor: pointer;">
+                  + Upload Files
+                  <input type="file" id="remoteFileInput" multiple class="hidden" />
+                </label>
+              </div>
+            </div>
+
+            <div class="dropzone" id="remoteDropzone">
+              Drop any photos, videos, or files here to push them straight to your home device
+            </div>
+
+            <div id="remoteQueue" class="queue-list hidden"></div>
+            <div id="remoteFolders" class="folder-row hidden"></div>
+            <div id="remoteFilesContainer"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOME VAULT VIEW -->
+      <section id="vaultView" class="hidden">
+        <div class="card">
+          <h2 class="card-title">Home Storage Device Setup</h2>
+          <div class="grid-2">
+            <div class="field">
+              <label for="vaultNameInput">Vault Name</label>
+              <input class="input" id="vaultNameInput" placeholder="e.g. home-iphone" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="vaultPasswordInput">Master Password</label>
+              <input class="input" id="vaultPasswordInput" type="password" placeholder="Choose a strong password" />
+            </div>
+            <div class="field">
+              <label for="vaultDeviceNameInput">Device Label</label>
+              <input class="input" id="vaultDeviceNameInput" placeholder="e.g. Old iPhone 128GB" />
+            </div>
+          </div>
+
+          <div class="row-wrap" style="margin-top: 12px; justify-content: space-between;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="vaultAutoStartCheck" />
+              Auto-start vault when page opens
+            </label>
+            <div class="row-wrap">
+              <button class="btn btn-primary" id="startVaultBtn" type="button">Start Home Vault</button>
+              <button class="btn btn-danger hidden" id="stopVaultBtn" type="button">Stop Vault</button>
+              <button class="btn hidden" id="dimScreenBtn" type="button">Dim Screen (Always-On)</button>
+            </div>
+          </div>
+
+          <div class="stat-strip">
+            <div class="stat-box">
+              <small>Vault Status</small>
+              <strong id="vaultStateLabel">Stopped</strong>
+            </div>
+            <div class="stat-box">
+              <small>Stored Files</small>
+              <strong id="vaultFileCount">0</strong>
+            </div>
+            <div class="stat-box">
+              <small>Vault Used / Browser Quota</small>
+              <strong id="vaultStorageUsed">0 B</strong>
+            </div>
+            <div class="stat-box">
+              <small>Storage Engine</small>
+              <strong id="vaultDriverLabel">Detecting...</strong>
+            </div>
+          </div>
+
+          <div class="progress-track">
+            <div class="progress-fill" id="vaultStorageBar"></div>
+          </div>
+
+          <div class="notice warn" style="margin-top: 14px;">
+            <strong>Keep this home device awake:</strong> On iPhone/iPad, set <em>Settings -> Display &amp; Brightness -> Auto-Lock -> Never</em>, add this site to your <strong>Home Screen</strong>, keep it plugged in, and tap <strong>Dim Screen</strong> so it runs cool with minimal battery/OLED wear.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <h2 class="card-title" style="margin: 0;">Local Files on This Device</h2>
+            <div class="row-wrap">
+              <label class="btn btn-sm" style="cursor: pointer;">
+                + Add Local File
+                <input type="file" id="vaultLocalUploadInput" multiple class="hidden" />
+              </label>
+              <button class="btn btn-sm" id="vaultExportZipBtn" type="button">Export Backup (.zip)</button>
+            </div>
+          </div>
+          <div id="vaultLocalFiles"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Activity Log</h2>
+          <div class="log-box" id="vaultLogBox">Waiting to start...</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- OLED SCREENSAVER OVERLAY -->
+    <div id="screensaverOverlay" class="screensaver hidden">
+      <div class="clock" id="screensaverClock">00:00</div>
+      <div id="screensaverStatus">Vault Online</div>
+      <div id="screensaverMeta" style="font-size: 0.82rem;">0 files stored</div>
+      <div style="margin-top: 18px; font-size: 0.78rem; opacity: 0.6;">Tap anywhere to wake controls</div>
+    </div>
+
+    <!-- FILE PREVIEW MODAL -->
+    <div id="previewModal" class="modal-backdrop hidden">
+      <div class="modal">
+        <div class="toolbar">
+          <strong id="previewTitle" style="word-break: break-all;">File</strong>
+          <button class="btn btn-sm" id="closePreviewBtn" type="button">Close</button>
+        </div>
+        <div id="previewBody"></div>
+        <div class="row-wrap" style="justify-content: space-between; margin-top: 12px;">
+          <small id="previewMeta" style="color: var(--muted);"></small>
+          <div class="row-wrap">
+            <button class="btn btn-sm" id="previewRenameBtn" type="button">Rename</button>
+            <button class="btn btn-sm btn-danger" id="previewDeleteBtn" type="button">Delete</button>
+            <button class="btn btn-sm btn-primary" id="previewDownloadBtn" type="button">Download</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- NETWORK / TURN SETTINGS MODAL -->
+    <div id="settingsModal" class="modal-backdrop hidden">
+      <div class="modal">
+        <div class="toolbar">
+          <strong style="font-size: 1.05rem;">Network &amp; TURN Relay Settings</strong>
+          <button class="btn btn-sm" id="closeSettingsBtn" type="button">Close</button>
+        </div>
+        <p style="font-size: 0.84rem; color: var(--muted); margin-top: 0;">
+          By default, PocketCloud connects peer-to-peer for <strong>$0</strong> using free STUN + PeerJS signaling. Only fill TURN credentials if your cellular carrier or strict office Wi-Fi blocks direct P2P connections.
+        </p>
+        <div class="grid-2">
+          <div class="field">
+            <label for="cfgTurnUrl">TURN Server URL (optional)</label>
+            <input class="input" id="cfgTurnUrl" placeholder="turn:turn.cloudflare.com:3478" />
+          </div>
+          <div class="field">
+            <label for="cfgTurnUser">TURN Username</label>
+            <input class="input" id="cfgTurnUser" placeholder="Optional" />
+          </div>
+          <div class="field">
+            <label for="cfgTurnPass">TURN Credential / Password</label>
+            <input class="input" id="cfgTurnPass" type="password" placeholder="Optional" />
+          </div>
+          <div class="field">
+            <label for="cfgPeerHost">Custom PeerJS Host (optional)</label>
+            <input class="input" id="cfgPeerHost" placeholder="Leave blank for default 0.peerjs.com" />
+          </div>
+          <div class="field">
+            <label for="cfgPeerPort">Custom PeerJS Port</label>
+            <input class="input" id="cfgPeerPort" type="number" placeholder="443" />
+          </div>
+          <div class="field">
+            <label for="cfgPeerPath">Custom PeerJS Path</label>
+            <input class="input" id="cfgPeerPath" placeholder="/" />
+          </div>
+        </div>
+        <div class="row-wrap" style="justify-content: flex-end; margin-top: 16px;">
+          <button class="btn btn-sm" id="resetSettingsBtn" type="button">Reset Defaults</button>
+          <button class="btn btn-sm btn-primary" id="saveSettingsBtn" type="button">Save Settings</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SETUP GUIDE MODAL -->
+    <div id="guideModal" class="modal-backdrop hidden">
+      <div class="modal">
+        <div class="toolbar">
+          <strong style="font-size: 1.05rem;">How to Use PocketCloud (iPhone, iPad &amp; Android)</strong>
+          <button class="btn btn-sm" id="closeGuideBtn" type="button">Close</button>
+        </div>
+        <ol style="font-size: 0.87rem; line-height: 1.55; padding-left: 18px; color: var(--text);">
+          <li><strong>Install on your home device:</strong> Open this URL on your old iPhone, iPad, or Android tablet and tap <em>Share -> Add to Home Screen</em> (iOS) or <em>Menu -> Install App</em> (Android). Installing as a PWA protects stored files on iOS.</li>
+          <li><strong>Start Home Vault:</strong> Switch to the <strong>Home Vault</strong> tab, choose a Vault Name (like <code>home-iphone</code>) and a Master Password, enable <em>Auto-start</em>, and tap <strong>Start Home Vault</strong>.</li>
+          <li><strong>Keep it awake &amp; cool:</strong> Set device Auto-Lock to <em>Never</em>, plug in power (ideally with an 80% battery limit or timer plug), and tap <strong>Dim Screen</strong>.</li>
+          <li><strong>Access from anywhere:</strong> Open this same URL on your laptop or main phone, enter the same Vault Name + Master Password in <strong>Remote Access</strong>, and upload/download any file!</li>
+          <li><strong>Free up your main phone safely:</strong> Wait for the green <em>Verified</em> status on each upload before deleting photos/videos from your phone's gallery.</li>
+        </ol>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+  </body>
+</html>

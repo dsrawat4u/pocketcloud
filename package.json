@@ -1,0 +1,13 @@
+{
+  "name": "pocketcloud",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-server-cost personal cloud storage PWA using an old iPhone, iPad, or Android tablet via WebRTC + OPFS, hosted on GitHub & Netlify.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

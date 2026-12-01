@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#090b10" />
+    </linearGradient>
+    <linearGradient id="cloud" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#6366f1" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <path
+    d="M366 340H154c-48.6 0-88-39.4-88-88 0-44.3 32.8-80.9 75.5-87C156.9 114.4 203.8 78 259 78c67.4 0 122 54.6 122 122 0 4.8-.3 9.5-.9 14.1C417.6 221.3 446 254.4 446 294c0 25.4-19.6 46-45 46h-35z"
+    fill="url(#cloud)"
+  />
+  <rect x="216" y="218" width="80" height="148" rx="16" fill="#090b10" />
+  <rect x="226" y="232" width="60" height="110" rx="8" fill="#e2e8f0" opacity="0.14" />
+  <circle cx="256" cy="353" r="5" fill="#38bdf8" />
+</svg>
