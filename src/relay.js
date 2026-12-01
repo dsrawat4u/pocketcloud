@@ -128,6 +128,7 @@ export class RelayHostLoop {
     this.onLog = onLog || (() => {});
     this.running = false;
     this.available = true;
+    this.loggedReady = false;
     this.connections = new Map(); // clientId -> { conn, lastSeen }
     this.heartbeatTimer = null;
     this.pollTimer = null;
@@ -155,6 +156,10 @@ export class RelayHostLoop {
       }
       if (!res.ok) return;
       const data = await res.json();
+      if (!this.loggedReady) {
+        this.loggedReady = true;
+        this.onLog('Encrypted Relay standby active (SIM/Firewall fallback ready)');
+      }
       if (data.pending > 0) {
         this.activeUntil = Date.now() + 60_000;
         this.schedulePoll(10);

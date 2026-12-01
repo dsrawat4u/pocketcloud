@@ -408,6 +408,9 @@ async function connectToRemoteVault() {
   const remember = el('rememberVaultCheck').checked;
 
   const btn = el('connectVaultBtn');
+  const errBox = el('remoteConnectError');
+  errBox.classList.add('hidden');
+  errBox.textContent = '';
   btn.disabled = true;
   btn.textContent = 'Connecting...';
 
@@ -451,7 +454,10 @@ async function connectToRemoteVault() {
     await refreshRemoteFolder('/');
     showToast(`Connected to ${authInfo.deviceName}`);
   } catch (err) {
-    showToast(err.message || 'Failed to connect');
+    const msg = err.message || 'Failed to connect';
+    errBox.textContent = msg;
+    errBox.classList.remove('hidden');
+    showToast(msg);
     setGlobalStatus('error', 'Connection failed');
   } finally {
     btn.disabled = false;
@@ -960,7 +966,15 @@ function applyUrlHash() {
 
 async function init() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !state.vaultSession && !state.remoteSession) {
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   }
 
   wireEvents();

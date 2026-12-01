@@ -477,10 +477,15 @@ export class RemoteClientSession {
         throw p2pErr;
       }
 
-      this.onStatus({ state: 'connecting', message: 'Direct P2P blocked — trying Encrypted Relay...' });
+      this.onStatus({ state: 'connecting', message: 'Direct P2P blocked — checking Encrypted Relay...' });
       const presence = await checkRelayPresence(this.targetPeerId);
-      if (!presence.available || !presence.online) {
-        throw p2pErr;
+      if (!presence.available) {
+        throw new Error(`${p2pErr.message} (Relay endpoint unavailable on this host.)`);
+      }
+      if (!presence.online) {
+        throw new Error(
+          `${p2pErr.message} Home Vault was not active on Encrypted Relay — refresh the Home Vault device to v2.1 and ensure Start Home Vault is running.`
+        );
       }
       return await this.connectRelay();
     }
