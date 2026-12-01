@@ -470,6 +470,9 @@ export class RemoteClientSession {
 
   async connect() {
     this.closed = false;
+    if (this.netConfig?.forceRelay && this.enableRelay && this.relayKeyBytes) {
+      return await this.connectRelay();
+    }
     try {
       return await this.connectWebRTC();
     } catch (p2pErr) {
@@ -480,11 +483,11 @@ export class RemoteClientSession {
       this.onStatus({ state: 'connecting', message: 'Direct P2P blocked — checking Encrypted Relay...' });
       const presence = await checkRelayPresence(this.targetPeerId);
       if (!presence.available) {
-        throw new Error(`${p2pErr.message} (Relay endpoint unavailable on this host.)`);
+        throw new Error(`Direct P2P failed (${p2pErr.message}) and Relay endpoint is unavailable.`);
       }
       if (!presence.online) {
         throw new Error(
-          `${p2pErr.message} Home Vault was not active on Encrypted Relay — refresh the Home Vault device to v2.1 and ensure Start Home Vault is running.`
+          `Home Vault is offline on both P2P and Encrypted Relay. Open v2.2 on the Home Vault device, tap "Start Home Vault", and check that Activity Log says "Encrypted Relay standby active".`
         );
       }
       return await this.connectRelay();
@@ -593,7 +596,7 @@ export class RemoteClientSession {
 
       const timeout = setTimeout(() => {
         fail(new Error('Timed out reaching Home Vault via P2P.'));
-      }, 10_000);
+      }, 6_500);
 
       const options = buildPeerOptions(this.netConfig);
       this.peer = new globalThis.Peer(undefined, options);

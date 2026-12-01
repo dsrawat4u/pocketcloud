@@ -19,8 +19,16 @@ function validId(val) {
   return typeof val === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(val);
 }
 
+function openRelayStore() {
+  try {
+    return getStore({ name: STORE_NAME, consistency: 'strong' });
+  } catch {
+    return getStore(STORE_NAME);
+  }
+}
+
 export default async (req) => {
-  const store = getStore(STORE_NAME);
+  const store = openRelayStore();
   const url = new URL(req.url);
   const action = url.searchParams.get('action') || '';
   const vault = url.searchParams.get('vault') || '';
