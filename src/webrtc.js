@@ -8,6 +8,7 @@ import {
   isBinaryChunkFrame,
   parseControlMessage
 } from './protocol.js';
+import { RelayClientLoop, RelayHostLoop, checkRelayPresence } from './relay.js';
 
 export const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -48,6 +49,7 @@ export function buildPeerOptions(netConfig = {}) {
  */
 async function sendBlobInChunks(conn, transferId, blob, onProgress) {
   const dc = conn.dataChannel;
+  const chunkSize = conn.chunkSize || CHUNK_SIZE;
   const total = blob.size;
   let offset = 0;
   let chunkIndex = 0;
@@ -62,7 +64,7 @@ async function sendBlobInChunks(conn, transferId, blob, onProgress) {
       await waitForBufferDrain(dc);
     }
 
-    const end = Math.min(offset + CHUNK_SIZE, total);
+    const end = Math.min(offset + chunkSize, total);
     const slice = await blob.slice(offset, end).arrayBuffer();
     const frame = encodeChunkFrame(transferId, chunkIndex, slice);
     conn.send(frame);
@@ -76,6 +78,8 @@ async function sendBlobInChunks(conn, transferId, blob, onProgress) {
       await new Promise((r) => setTimeout(r, 0));
     }
   }
+
+  await conn.flush?.();
 }
 
 function waitForBufferDrain(dc) {
@@ -108,9 +112,23 @@ function ensurePeerLibrary() {
  * Home Vault Host session — listens for authenticated remote clients and serves files from VaultStore.
  */
 export class VaultHostSession {
-  constructor({ peerId, authKeyBytes, vaultLabel, deviceName, vaultStore, netConfig, onStatus, onLog, onVaultChange }) {
+  constructor({
+    peerId,
+    authKeyBytes,
+    relayKeyBytes = null,
+    enableRelay = true,
+    vaultLabel,
+    deviceName,
+    vaultStore,
+    netConfig,
+    onStatus,
+    onLog,
+    onVaultChange
+  }) {
     this.peerId = peerId;
     this.authKeyBytes = authKeyBytes;
+    this.relayKeyBytes = relayKeyBytes;
+    this.enableRelay = enableRelay;
     this.vaultLabel = vaultLabel;
     this.deviceName = deviceName;
     this.vaultStore = vaultStore;
@@ -120,6 +138,7 @@ export class VaultHostSession {
     this.onVaultChange = onVaultChange || (() => {});
 
     this.peer = null;
+    this.relayLoop = null;
     this.destroyed = false;
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
@@ -133,6 +152,18 @@ export class VaultHostSession {
 
     const options = buildPeerOptions(this.netConfig);
     this.peer = new globalThis.Peer(this.peerId, options);
+
+    if (this.enableRelay && this.relayKeyBytes) {
+      this.relayLoop = new RelayHostLoop({
+        vaultId: this.peerId,
+        relayKeyBytes: this.relayKeyBytes,
+        deviceName: this.deviceName,
+        vaultLabel: this.vaultLabel,
+        onConnection: (conn) => this.handleIncomingConnection(conn),
+        onLog: (msg) => this.onLog(msg)
+      });
+      this.relayLoop.start();
+    }
 
     this.peer.on('open', (id) => {
       this.reconnectAttempts = 0;
@@ -233,6 +264,9 @@ export class VaultHostSession {
 
   async handleControl(conn, ctx, msg) {
     if (!ctx.authenticated) {
+      if (msg.type === MSG.RELAY_HELLO) {
+        return;
+      }
       if (msg.type !== MSG.AUTH_RESPONSE) {
         conn.send(JSON.stringify({ type: MSG.AUTH_FAIL, reason: 'Authentication required' }));
         conn.close();
@@ -386,6 +420,10 @@ export class VaultHostSession {
     this.destroyed = true;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    if (this.relayLoop) {
+      this.relayLoop.stop();
+      this.relayLoop = null;
+    }
     for (const conn of this.clients.keys()) {
       try {
         conn.close();
@@ -410,15 +448,19 @@ export class VaultHostSession {
  * Remote Client session — connects to an online Home Vault and runs RPC + chunked file transfers.
  */
 export class RemoteClientSession {
-  constructor({ targetPeerId, authKeyBytes, clientName, netConfig, onStatus }) {
+  constructor({ targetPeerId, authKeyBytes, relayKeyBytes = null, enableRelay = true, clientName, netConfig, onStatus }) {
     this.targetPeerId = targetPeerId;
     this.authKeyBytes = authKeyBytes;
+    this.relayKeyBytes = relayKeyBytes;
+    this.enableRelay = enableRelay;
     this.clientName = clientName || 'Remote Browser';
     this.netConfig = netConfig || {};
     this.onStatus = onStatus || (() => {});
 
     this.peer = null;
     this.conn = null;
+    this.relayLoop = null;
+    this.transport = 'p2p';
     this.pingTimer = null;
     this.pendingRequests = new Map();
     this.pendingUploads = new Map();
@@ -426,23 +468,127 @@ export class RemoteClientSession {
     this.closed = false;
   }
 
-  connect() {
-    ensurePeerLibrary();
+  async connect() {
     this.closed = false;
+    try {
+      return await this.connectWebRTC();
+    } catch (p2pErr) {
+      if (p2pErr?.isAuthError || this.closed || !this.enableRelay || !this.relayKeyBytes) {
+        throw p2pErr;
+      }
+
+      this.onStatus({ state: 'connecting', message: 'Direct P2P blocked — trying Encrypted Relay...' });
+      const presence = await checkRelayPresence(this.targetPeerId);
+      if (!presence.available || !presence.online) {
+        throw p2pErr;
+      }
+      return await this.connectRelay();
+    }
+  }
+
+  attachConnection(conn, transportLabel, timeout, fail, resolve) {
+    let settled = false;
+    const finishFail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      fail(err);
+    };
+
+    conn.on('data', async (raw) => {
+      if (isBinaryChunkFrame(raw)) {
+        const { transferId, payload } = decodeChunkFrame(raw);
+        const dl = this.pendingDownloads.get(transferId);
+        if (dl) {
+          dl.chunks.push(new Uint8Array(payload));
+          dl.received += payload.byteLength;
+          dl.onProgress?.(dl.received, dl.item?.size || dl.received);
+        }
+        return;
+      }
+
+      const msg = parseControlMessage(raw);
+      if (!msg) return;
+
+      if (msg.type === MSG.AUTH_CHALLENGE) {
+        const signature = await signChallenge(this.authKeyBytes, msg.nonce);
+        conn.send(
+          JSON.stringify({
+            type: MSG.AUTH_RESPONSE,
+            signature,
+            clientName: this.clientName
+          })
+        );
+        return;
+      }
+
+      if (msg.type === MSG.AUTH_OK) {
+        clearTimeout(timeout);
+        if (!settled) {
+          settled = true;
+          this.transport = transportLabel;
+          this.startHeartbeat();
+          this.onStatus({
+            state: 'connected',
+            transport: transportLabel,
+            message: `Connected to ${msg.deviceName} (${transportLabel === 'relay' ? 'Encrypted Relay' : 'Direct P2P'})`
+          });
+          resolve({ ...msg, transport: transportLabel });
+        }
+        return;
+      }
+
+      if (msg.type === MSG.AUTH_FAIL) {
+        const authErr = new Error(msg.reason || 'Authentication failed');
+        authErr.isAuthError = true;
+        finishFail(authErr);
+        return;
+      }
+
+      this.routeMessage(msg);
+    });
+
+    conn.on('close', () => {
+      this.stopHeartbeat();
+      if (!settled) {
+        finishFail(new Error('Connection closed before handshake completed'));
+      } else {
+        this.onStatus({ state: 'disconnected', message: 'Disconnected from Home Vault' });
+        this.rejectAllPending(new Error('Connection lost'));
+      }
+    });
+
+    conn.on('error', (err) => {
+      finishFail(new Error(err?.message || 'Connection failed'));
+    });
+
+    return () => settled;
+  }
+
+  connectWebRTC() {
+    ensurePeerLibrary();
     this.onStatus({ state: 'connecting', message: 'Contacting signaling server...' });
 
     return new Promise((resolve, reject) => {
-      let settled = false;
+      let rejected = false;
       const fail = (err) => {
-        if (settled) return;
-        settled = true;
-        this.disconnect();
+        if (rejected) return;
+        rejected = true;
+        clearTimeout(timeout);
+        try {
+          this.conn?.close();
+        } catch {}
+        try {
+          this.peer?.destroy();
+        } catch {}
+        this.conn = null;
+        this.peer = null;
         reject(err);
       };
 
       const timeout = setTimeout(() => {
-        fail(new Error('Timed out reaching Home Vault. Ensure the Home Vault device is awake and online.'));
-      }, 22_000);
+        fail(new Error('Timed out reaching Home Vault via P2P.'));
+      }, 10_000);
 
       const options = buildPeerOptions(this.netConfig);
       this.peer = new globalThis.Peer(undefined, options);
@@ -451,79 +597,38 @@ export class RemoteClientSession {
         if (this.closed) return;
         this.onStatus({ state: 'connecting', message: 'Opening encrypted P2P tunnel to Home Vault...' });
         this.conn = this.peer.connect(this.targetPeerId, { reliable: true });
-
-        this.conn.on('data', async (raw) => {
-          if (isBinaryChunkFrame(raw)) {
-            const { transferId, payload } = decodeChunkFrame(raw);
-            const dl = this.pendingDownloads.get(transferId);
-            if (dl) {
-              dl.chunks.push(new Uint8Array(payload));
-              dl.received += payload.byteLength;
-              dl.onProgress?.(dl.received, dl.item?.size || dl.received);
-            }
-            return;
-          }
-
-          const msg = parseControlMessage(raw);
-          if (!msg) return;
-
-          if (msg.type === MSG.AUTH_CHALLENGE) {
-            const signature = await signChallenge(this.authKeyBytes, msg.nonce);
-            this.conn.send(
-              JSON.stringify({
-                type: MSG.AUTH_RESPONSE,
-                signature,
-                clientName: this.clientName
-              })
-            );
-            return;
-          }
-
-          if (msg.type === MSG.AUTH_OK) {
-            clearTimeout(timeout);
-            if (!settled) {
-              settled = true;
-              this.startHeartbeat();
-              this.onStatus({ state: 'connected', message: `Connected to ${msg.deviceName}` });
-              resolve(msg);
-            }
-            return;
-          }
-
-          if (msg.type === MSG.AUTH_FAIL) {
-            clearTimeout(timeout);
-            fail(new Error(msg.reason || 'Authentication failed'));
-            return;
-          }
-
-          this.routeMessage(msg);
-        });
-
-        this.conn.on('close', () => {
-          clearTimeout(timeout);
-          this.stopHeartbeat();
-          if (!settled) {
-            fail(new Error('Connection closed before handshake completed'));
-          } else {
-            this.onStatus({ state: 'disconnected', message: 'Disconnected from Home Vault' });
-            this.rejectAllPending(new Error('Connection lost'));
-          }
-        });
-
-        this.conn.on('error', (err) => {
-          clearTimeout(timeout);
-          fail(new Error(err?.message || 'WebRTC connection failed'));
-        });
+        this.attachConnection(this.conn, 'p2p', timeout, fail, resolve);
       });
 
       this.peer.on('error', (err) => {
-        clearTimeout(timeout);
         if (err?.type === 'peer-unavailable') {
           fail(new Error('Home Vault is offline or Vault Name/Password did not match.'));
         } else {
           fail(new Error(err?.message || 'Signaling error'));
         }
       });
+    });
+  }
+
+  connectRelay() {
+    this.onStatus({ state: 'connecting', message: 'Connecting via Netlify Encrypted Relay...' });
+    return new Promise((resolve, reject) => {
+      const fail = (err) => {
+        clearTimeout(timeout);
+        this.disconnect();
+        reject(err);
+      };
+      const timeout = setTimeout(() => {
+        fail(new Error('Timed out waiting for Home Vault over Relay.'));
+      }, 25_000);
+
+      this.relayLoop = new RelayClientLoop({
+        vaultId: this.targetPeerId,
+        clientId: createId(),
+        relayKeyBytes: this.relayKeyBytes
+      });
+      this.conn = this.relayLoop.start();
+      this.attachConnection(this.conn, 'relay', timeout, fail, resolve);
     });
   }
 
@@ -712,6 +817,10 @@ export class RemoteClientSession {
     this.closed = true;
     this.stopHeartbeat();
     this.rejectAllPending(new Error('Disconnected'));
+    if (this.relayLoop) {
+      this.relayLoop.stop();
+      this.relayLoop = null;
+    }
     try {
       this.conn?.close();
     } catch {

@@ -296,6 +296,162 @@ export class IndexedDBStorageDriver {
 }
 
 /**
+ * Linked real-folder driver using File System Access API (Chrome/Edge on Desktop & Android).
+ * Exposes existing files & folders directly without duplicating them into OPFS.
+ */
+export class DirectoryStorageDriver {
+  constructor(rootHandle) {
+    this.kind = 'directory';
+    this.rootHandle = rootHandle;
+  }
+
+  async resolveDir(folder, create = false) {
+    const clean = normalizeFolderPath(folder);
+    const parts = clean.split('/').filter(Boolean);
+    let dir = this.rootHandle;
+    for (const part of parts) {
+      dir = await dir.getDirectoryHandle(part, { create });
+    }
+    return dir;
+  }
+
+  splitId(id) {
+    const clean = String(id || '').replace(/^\/+/, '');
+    const idx = clean.lastIndexOf('/');
+    if (idx === -1) return { folder: '/', name: clean };
+    return { folder: `/${clean.slice(0, idx)}`, name: clean.slice(idx + 1) };
+  }
+
+  async readIndex() {
+    const folders = ['/'];
+    const items = [];
+
+    const walk = async (dirHandle, currentPath, depth) => {
+      if (depth > 6) return;
+      for await (const [name, handle] of dirHandle.entries()) {
+        if (name.startsWith('.')) continue;
+        if (handle.kind === 'directory') {
+          const nextPath = currentPath === '/' ? `/${name}` : `${currentPath}/${name}`;
+          folders.push(nextPath);
+          await walk(handle, nextPath, depth + 1);
+        } else if (handle.kind === 'file') {
+          try {
+            const file = await handle.getFile();
+            const id = currentPath === '/' ? `/${name}` : `${currentPath}/${name}`;
+            items.push({
+              id,
+              name,
+              folder: currentPath,
+              mimeType: file.type || guessMimeType(name),
+              size: file.size,
+              sha256: '',
+              thumbnail: null,
+              createdAt: file.lastModified || Date.now()
+            });
+          } catch {
+            // Skip unreadable entry
+          }
+        }
+      }
+    };
+
+    await walk(this.rootHandle, '/', 0);
+    return { version: 1, folders, items };
+  }
+
+  async writeIndex(data) {
+    // Ensure any newly created folders exist on disk
+    for (const folder of data?.folders || []) {
+      if (folder && folder !== '/') {
+        await this.resolveDir(folder, true).catch(() => {});
+      }
+    }
+  }
+
+  async writeFileBytes(id, blobOrChunks, meta = {}) {
+    const folder = meta.folder || '/';
+    const name = meta.name || id;
+    const dir = await this.resolveDir(folder, true);
+    const handle = await dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    try {
+      if (Array.isArray(blobOrChunks)) {
+        for (const chunk of blobOrChunks) {
+          await writable.write(chunk);
+        }
+      } else {
+        await writable.write(blobOrChunks);
+      }
+    } finally {
+      await writable.close();
+    }
+  }
+
+  async readFileBlob(id, mimeType = 'application/octet-stream') {
+    const { folder, name } = this.splitId(id);
+    try {
+      const dir = await this.resolveDir(folder, false);
+      const handle = await dir.getFileHandle(name);
+      const file = await handle.getFile();
+      if (file.type) return file;
+      return new Blob([file], { type: mimeType });
+    } catch {
+      return null;
+    }
+  }
+
+  async renameFileEntry(id, folder, newName) {
+    const blob = await this.readFileBlob(id);
+    if (!blob) throw new Error('File not found on disk');
+    await this.writeFileBytes(newName, blob, { folder, name: newName });
+    await this.deleteFileBytes(id);
+    return folder === '/' ? `/${newName}` : `${folder}/${newName}`;
+  }
+
+  async deleteFileBytes(id) {
+    const { folder, name } = this.splitId(id);
+    try {
+      const dir = await this.resolveDir(folder, false);
+      await dir.removeEntry(name);
+    } catch {
+      // Ignore if already removed
+    }
+  }
+
+  async estimate() {
+    let usage = 0;
+    try {
+      const idx = await this.readIndex();
+      usage = idx.items.reduce((sum, item) => sum + (item.size || 0), 0);
+    } catch {
+      usage = 0;
+    }
+    return { usage, quota: null, driver: this.kind, persisted: true };
+  }
+}
+
+function guessMimeType(name) {
+  const ext = String(name || '').toLowerCase().split('.').pop();
+  const map = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    heic: 'image/heic',
+    mp4: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    pdf: 'application/pdf',
+    txt: 'text/plain',
+    json: 'application/json'
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+/**
  * Pick the best available browser storage driver and request persistent storage.
  * @returns {Promise<OPFSStorageDriver | IndexedDBStorageDriver | MemoryStorageDriver>}
  */
@@ -435,10 +591,10 @@ export class VaultStore {
     }
 
     const id = createId();
-    await this.driver.writeFileBytes(id, blob);
+    await this.driver.writeFileBytes(id, blob, { name: safeName, folder: safeFolder });
 
     const item = {
-      id,
+      id: this.driver.kind === 'directory' ? `${safeFolder === '/' ? '' : safeFolder}/${safeName}` : id,
       name: safeName,
       folder: safeFolder,
       mimeType: mimeType || 'application/octet-stream',
@@ -448,9 +604,20 @@ export class VaultStore {
       createdAt: Date.now()
     };
 
-    this.index.items.push(item);
+    const existingIdx = this.index.items.findIndex((entry) => entry.id === item.id);
+    if (existingIdx >= 0) {
+      this.index.items[existingIdx] = item;
+    } else {
+      this.index.items.push(item);
+    }
     await this.saveIndex();
     return item;
+  }
+
+  async refreshFromDriver() {
+    if (this.driver.kind !== 'directory') return;
+    this.loaded = false;
+    await this.init();
   }
 
   async getFile(id) {
@@ -459,6 +626,9 @@ export class VaultStore {
     if (!item) return null;
     const blob = await this.driver.readFileBlob(id, item.mimeType);
     if (!blob) return null;
+    if (!item.sha256) {
+      item.sha256 = await sha256Hex(blob);
+    }
     return { item, blob };
   }
 
@@ -466,7 +636,11 @@ export class VaultStore {
     await this.init();
     const item = this.index.items.find((entry) => entry.id === id);
     if (!item) throw new Error('File not found');
-    item.name = sanitizeName(newName);
+    const safeNew = sanitizeName(newName);
+    if (typeof this.driver.renameFileEntry === 'function') {
+      item.id = await this.driver.renameFileEntry(id, item.folder, safeNew);
+    }
+    item.name = safeNew;
     await this.saveIndex();
     return item;
   }

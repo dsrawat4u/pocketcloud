@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  base64ToBytes,
+  bytesToBase64,
   createNonce,
+  decryptRelayEnvelope,
   deriveVaultSecrets,
+  encryptRelayEnvelope,
   normalizeVaultName,
   sha256Hex,
   signChallenge,
@@ -39,4 +43,21 @@ test('sha256Hex matches known digest', async () => {
   const bytes = new TextEncoder().encode('hello');
   const digest = await sha256Hex(bytes);
   assert.equal(digest, '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824');
+});
+
+test('encryptRelayEnvelope and decryptRelayEnvelope round-trip large payloads', async () => {
+  const { relayKeyBytes } = await deriveVaultSecrets('relay-vault', 'relay-pass-99');
+  const other = await deriveVaultSecrets('relay-vault', 'wrong-pass');
+
+  const raw = new Uint8Array(120_000);
+  for (let i = 0; i < raw.length; i++) raw[i] = i % 253;
+
+  const b64 = bytesToBase64(raw);
+  assert.deepEqual(base64ToBytes(b64), raw);
+
+  const encrypted = await encryptRelayEnvelope(relayKeyBytes, raw);
+  const decrypted = await decryptRelayEnvelope(relayKeyBytes, encrypted);
+  assert.deepEqual(decrypted, raw);
+
+  await assert.rejects(() => decryptRelayEnvelope(other.relayKeyBytes, encrypted));
 });

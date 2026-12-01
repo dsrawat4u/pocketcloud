@@ -135,6 +135,8 @@
               Auto-start vault when page opens
             </label>
             <div class="row-wrap">
+              <button class="btn btn-sm" id="shareAccessLinkBtn" type="button">Share Access Link</button>
+              <button class="btn btn-sm" id="shareSetupLinkBtn" type="button">Send Setup Link</button>
               <button class="btn btn-primary" id="startVaultBtn" type="button">Start Home Vault</button>
               <button class="btn btn-danger hidden" id="stopVaultBtn" type="button">Stop Vault</button>
               <button class="btn hidden" id="dimScreenBtn" type="button">Dim Screen (Always-On)</button>
@@ -173,8 +175,13 @@
           <div class="toolbar">
             <h2 class="card-title" style="margin: 0;">Local Files on This Device</h2>
             <div class="row-wrap">
+              <button class="btn btn-sm btn-primary hidden" id="linkFolderBtn" type="button">Allow Folder Access</button>
+              <label class="btn btn-sm btn-primary" style="cursor: pointer;">
+                + Share Photos / Videos
+                <input type="file" id="vaultLocalPhotoInput" accept="image/*,video/*" multiple class="hidden" />
+              </label>
               <label class="btn btn-sm" style="cursor: pointer;">
-                + Add Local File
+                + Add Any Files
                 <input type="file" id="vaultLocalUploadInput" multiple class="hidden" />
               </label>
               <button class="btn btn-sm" id="vaultExportZipBtn" type="button">Export Backup (.zip)</button>
@@ -225,8 +232,12 @@
           <button class="btn btn-sm" id="closeSettingsBtn" type="button">Close</button>
         </div>
         <p style="font-size: 0.84rem; color: var(--muted); margin-top: 0;">
-          By default, PocketCloud connects peer-to-peer for <strong>$0</strong> using free STUN + PeerJS signaling. Only fill TURN credentials if your cellular carrier or strict office Wi-Fi blocks direct P2P connections.
+          PocketCloud tries direct P2P first ($0). If your SIM carrier or firewall blocks direct P2P, it automatically uses your site's AES-256-GCM Encrypted Relay (or optional TURN server below).
         </p>
+        <label class="checkbox-row" style="margin-bottom: 14px;">
+          <input type="checkbox" id="cfgEnableRelay" checked />
+          Enable automatic Netlify Encrypted Relay fallback (for SIM / strict firewalls)
+        </label>
         <div class="grid-2">
           <div class="field">
             <label for="cfgTurnUrl">TURN Server URL (optional)</label>

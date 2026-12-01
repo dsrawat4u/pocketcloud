@@ -5,6 +5,7 @@ export const CHUNK_SIZE = 64 * 1024; // 64 KB chunks stay safe across Safari/And
 export const CHUNK_MAGIC = [0x50, 0x43, 0x43, 0x48]; // "PCCH"
 
 export const MSG = {
+  RELAY_HELLO: 'RELAY_HELLO',
   AUTH_CHALLENGE: 'AUTH_CHALLENGE',
   AUTH_RESPONSE: 'AUTH_RESPONSE',
   AUTH_OK: 'AUTH_OK',

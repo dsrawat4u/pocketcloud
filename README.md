@@ -22,9 +22,10 @@ Turn an old **iPhone, iPad, or Android tablet** sitting at home into a **$0-serv
         └─ Stores files locally in OPFS (primary) or IndexedDB (fallback)
 ```
 
-* **Zero shared backend:** Each person deploys their own static copy on Netlify (Free plan) and runs **Home Vault** on their own home device.
-* **Any file type:** Photos, videos, PDFs, archives, documents — organized into folders with client-side image/video thumbnails and `.zip` backup export.
-* **Security:** PBKDF2 (100,000 iterations, SHA-256) derives an unguessable signaling Peer ID and an HMAC-SHA256 challenge-response key from your `Vault Name + Master Password`. Your password is never transmitted to signaling servers.
+* **Zero shared backend:** Each person deploys their own static copy + built-in encrypted relay function on Netlify (Free plan) and runs **Home Vault** on their own home device.
+* **Works across SIM <-> Wi-Fi automatically:** Tries direct WebRTC P2P first ($0 Netlify bandwidth); if cellular CGNAT or a firewall blocks P2P, automatically falls back to **AES-256-GCM encrypted chunks** via `/.netlify/functions/relay` (using built-in Netlify Blobs, zero extra signups).
+* **Any file type & folder linking:** Photos, videos, PDFs, archives, documents — share selected gallery photos/files on iOS, or grant live folder access on Mac/Windows/Android Chrome (`Allow Folder Access`), plus `.zip` backup export.
+* **Security:** PBKDF2 (100,000 iterations, SHA-256) derives an unguessable signaling Peer ID, an HMAC-SHA256 challenge-response key, and an AES-256-GCM relay encryption key from your `Vault Name + Master Password`. Your password is never transmitted to servers.
 
 ---
 
@@ -118,12 +119,15 @@ npm test
 ├── sw.js               # Service Worker for app-shell caching
 ├── styles/app.css      # Responsive dark UI & pure-black OLED screensaver
 ├── assets/             # App icons (SVG + PNG)
+├── netlify/functions/
+│   └── relay.mjs       # AES-GCM encrypted Netlify Blobs relay fallback for SIM/CGNAT
 ├── src/
 │   ├── app.js          # UI controller, Wake Lock, queue, preview modal, ZIP export
-│   ├── crypto.js       # PBKDF2 key/ID derivation, HMAC challenge-response, SHA-256
+│   ├── crypto.js       # PBKDF2 key/ID derivation, HMAC auth, AES-GCM relay encryption
 │   ├── protocol.js     # Binary 64 KB chunk framing & JSON control message definitions
-│   ├── storage.js      # VaultStore with OPFS primary, IndexedDB fallback, ZIP builder
+│   ├── relay.js        # Adaptive encrypted relay host/client transport
+│   ├── storage.js      # VaultStore with OPFS, Directory (FS Access), IndexedDB, ZIP builder
 │   ├── thumbnails.js   # Client-side image/video thumbnail generator
-│   └── webrtc.js       # PeerJS WebRTC sessions, backpressure & auto-reconnect
+│   └── webrtc.js       # PeerJS WebRTC sessions + automatic relay fallback
 └── tests/              # Node built-in test suite (npm test)
 ```

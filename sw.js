@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketcloud-v1';
+const CACHE_NAME = 'pocketcloud-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const APP_SHELL = [
   './src/app.js',
   './src/crypto.js',
   './src/protocol.js',
+  './src/relay.js',
   './src/storage.js',
   './src/thumbnails.js',
   './src/webrtc.js',

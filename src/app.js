@@ -1,5 +1,6 @@
 import { deriveVaultSecrets, normalizeVaultName } from './crypto.js';
 import {
+  DirectoryStorageDriver,
   VaultStore,
   buildZipBlob,
   createBrowserStorageDriver,
@@ -159,7 +160,8 @@ async function startHomeVault() {
   const autoStart = el('vaultAutoStartCheck').checked;
 
   try {
-    const { normalizedName, peerId, authKeyBytes } = await deriveVaultSecrets(vaultName, password);
+    const netConfig = getNetConfig();
+    const { normalizedName, peerId, authKeyBytes, relayKeyBytes } = await deriveVaultSecrets(vaultName, password);
     writeJsonStorage(STORAGE_KEYS.VAULT_CONFIG, {
       vaultName: normalizedName,
       password: autoStart ? password : '',
@@ -175,10 +177,12 @@ async function startHomeVault() {
     state.vaultSession = new VaultHostSession({
       peerId,
       authKeyBytes,
+      relayKeyBytes,
+      enableRelay: netConfig.enableRelay !== false,
       vaultLabel: normalizedName,
       deviceName,
       vaultStore: store,
-      netConfig: getNetConfig(),
+      netConfig,
       onStatus: ({ state: s, message, activeClients }) => {
         setGlobalStatus(s, s === 'online' ? `Vault Online (${activeClients} connected)` : message);
         el('vaultStateLabel').textContent =
@@ -247,6 +251,61 @@ function enterScreensaver() {
 function exitScreensaver() {
   el('screensaverOverlay').classList.add('hidden');
   clearInterval(state.clockTimer);
+}
+
+async function linkLocalDirectory() {
+  if (typeof window.showDirectoryPicker !== 'function') {
+    showToast('Folder linking is not supported on this browser; use Share Photos / Add Files.');
+    return;
+  }
+  try {
+    const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    const driver = new DirectoryStorageDriver(dirHandle);
+    state.vaultStore = new VaultStore(driver);
+    await state.vaultStore.init();
+    if (state.vaultSession) {
+      state.vaultSession.vaultStore = state.vaultStore;
+    }
+    appendVaultLog(`Linked local folder: ${dirHandle.name}`);
+    await refreshLocalVaultUI();
+    showToast(`Linked folder "${dirHandle.name}"`);
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      showToast(err.message || 'Could not access folder');
+    }
+  }
+}
+
+async function shareVaultLink(targetMode) {
+  const rawName = el('vaultNameInput').value;
+  const vaultName = normalizeVaultName(rawName);
+  if (!vaultName) {
+    showToast('Enter a Vault Name first');
+    el('vaultNameInput').focus();
+    return;
+  }
+  const baseUrl = `${window.location.origin}${window.location.pathname}`;
+  const shareUrl = `${baseUrl}#mode=${targetMode}&vault=${encodeURIComponent(vaultName)}`;
+  const title =
+    targetMode === 'remote'
+      ? `PocketCloud — Connect to ${vaultName}`
+      : `PocketCloud — Setup ${vaultName}`;
+
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url: shareUrl });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    showToast('Link copied! Send it to your other device.');
+  } catch {
+    prompt('Copy this link:', shareUrl);
+  }
 }
 
 async function handleLocalVaultUploads(files) {
@@ -353,7 +412,8 @@ async function connectToRemoteVault() {
   btn.textContent = 'Connecting...';
 
   try {
-    const { normalizedName, peerId, authKeyBytes } = await deriveVaultSecrets(vaultName, password);
+    const netConfig = getNetConfig();
+    const { normalizedName, peerId, authKeyBytes, relayKeyBytes } = await deriveVaultSecrets(vaultName, password);
     if (state.remoteSession) {
       state.remoteSession.disconnect();
     }
@@ -361,8 +421,10 @@ async function connectToRemoteVault() {
     state.remoteSession = new RemoteClientSession({
       targetPeerId: peerId,
       authKeyBytes,
+      relayKeyBytes,
+      enableRelay: netConfig.enableRelay !== false,
       clientName: detectDeviceLabel(),
-      netConfig: getNetConfig(),
+      netConfig,
       onStatus: ({ state: s, message, storageStats, latencyMs }) => {
         setGlobalStatus(s === 'connected' ? 'connected' : s, message || s);
         if (storageStats) {
@@ -379,7 +441,8 @@ async function connectToRemoteVault() {
       saveVaultShortcut(normalizedName, password);
     }
 
-    el('connectedVaultTitle').textContent = `${authInfo.deviceName} (${authInfo.vaultLabel})`;
+    const modeBadge = authInfo.transport === 'relay' ? ' • Encrypted Relay' : ' • Direct P2P';
+    el('connectedVaultTitle').textContent = `${authInfo.deviceName} (${authInfo.vaultLabel})${modeBadge}`;
     updateRemoteStatsLabel(authInfo.storageStats);
     el('remoteConnectCard').classList.add('hidden');
     el('remoteBrowserArea').classList.remove('hidden');
@@ -714,6 +777,7 @@ function closePreviewModal() {
 
 function loadSettingsIntoForm() {
   const cfg = getNetConfig();
+  el('cfgEnableRelay').checked = cfg.enableRelay !== false;
   el('cfgTurnUrl').value = cfg.turnUrl || '';
   el('cfgTurnUser').value = cfg.turnUser || '';
   el('cfgTurnPass').value = cfg.turnPass || '';
@@ -780,10 +844,20 @@ function wireEvents() {
   dropzone.addEventListener('drop', (e) => handleRemoteUploads(e.dataTransfer?.files));
 
   // Home Vault controls
+  el('shareAccessLinkBtn').addEventListener('click', () => shareVaultLink('remote'));
+  el('shareSetupLinkBtn').addEventListener('click', () => shareVaultLink('vault'));
+  if (typeof window.showDirectoryPicker === 'function') {
+    el('linkFolderBtn').classList.remove('hidden');
+    el('linkFolderBtn').addEventListener('click', linkLocalDirectory);
+  }
   el('startVaultBtn').addEventListener('click', startHomeVault);
   el('stopVaultBtn').addEventListener('click', stopHomeVault);
   el('dimScreenBtn').addEventListener('click', enterScreensaver);
   el('screensaverOverlay').addEventListener('click', exitScreensaver);
+  el('vaultLocalPhotoInput').addEventListener('change', (e) => {
+    handleLocalVaultUploads(e.target.files);
+    e.target.value = '';
+  });
   el('vaultLocalUploadInput').addEventListener('change', (e) => {
     handleLocalVaultUploads(e.target.files);
     e.target.value = '';
@@ -835,6 +909,7 @@ function wireEvents() {
   el('closeSettingsBtn').addEventListener('click', () => el('settingsModal').classList.add('hidden'));
   el('saveSettingsBtn').addEventListener('click', () => {
     writeJsonStorage(STORAGE_KEYS.NET_CONFIG, {
+      enableRelay: el('cfgEnableRelay').checked,
       turnUrl: el('cfgTurnUrl').value.trim(),
       turnUser: el('cfgTurnUser').value.trim(),
       turnPass: el('cfgTurnPass').value,
@@ -846,9 +921,9 @@ function wireEvents() {
     showToast('Network settings saved');
   });
   el('resetSettingsBtn').addEventListener('click', () => {
-    writeJsonStorage(STORAGE_KEYS.NET_CONFIG, {});
+    writeJsonStorage(STORAGE_KEYS.NET_CONFIG, { enableRelay: true });
     loadSettingsIntoForm();
-    showToast('Reset to $0 default STUN/PeerJS');
+    showToast('Reset to $0 default STUN/Relay');
   });
 
   el('openGuideBtn').addEventListener('click', () => el('guideModal').classList.remove('hidden'));
@@ -860,6 +935,27 @@ function wireEvents() {
       requestWakeLock();
     }
   });
+}
+
+function applyUrlHash() {
+  if (!window.location.hash || window.location.hash.length < 2) return false;
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const targetMode = params.get('mode');
+  const vault = params.get('vault');
+
+  if (targetMode === 'vault') {
+    switchMode('vault');
+    if (vault) el('vaultNameInput').value = vault;
+    el('vaultPasswordInput').focus();
+    return true;
+  }
+  if (targetMode === 'remote' || vault) {
+    switchMode('remote');
+    if (vault) el('remoteVaultName').value = vault;
+    el('remotePassword').focus();
+    return true;
+  }
+  return false;
 }
 
 async function init() {
@@ -876,12 +972,15 @@ async function init() {
   if (savedVaultCfg?.password) el('vaultPasswordInput').value = savedVaultCfg.password;
   if (savedVaultCfg?.autoStart) el('vaultAutoStartCheck').checked = true;
 
-  const lastMode = readJsonStorage(STORAGE_KEYS.LAST_MODE, 'remote');
-  switchMode(lastMode);
+  const handledHash = applyUrlHash();
+  if (!handledHash) {
+    const lastMode = readJsonStorage(STORAGE_KEYS.LAST_MODE, 'remote');
+    switchMode(lastMode);
 
-  if (savedVaultCfg?.autoStart && savedVaultCfg.vaultName && savedVaultCfg.password) {
-    switchMode('vault');
-    await startHomeVault();
+    if (savedVaultCfg?.autoStart && savedVaultCfg.vaultName && savedVaultCfg.password) {
+      switchMode('vault');
+      await startHomeVault();
+    }
   }
 }
 

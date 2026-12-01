@@ -113,7 +113,79 @@ export async function deriveVaultSecrets(vaultName, password) {
   );
   const peerId = `pc-${bytesToHex(peerDigest).slice(0, 24)}`;
 
-  return { normalizedName, peerId, authKeyBytes };
+  const relayKeyDigest = await subtle.digest(
+    'SHA-256',
+    new Uint8Array([...encoder.encode('relay-e2ee:'), ...peerMaterial])
+  );
+  const relayKeyBytes = new Uint8Array(relayKeyDigest);
+
+  return { normalizedName, peerId, authKeyBytes, relayKeyBytes };
+}
+
+/**
+ * Encode Uint8Array to base64 safely for large payloads (chunked to avoid call stack overflow).
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
+export function bytesToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Decode base64 string into Uint8Array.
+ * @param {string} b64
+ * @returns {Uint8Array}
+ */
+export function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+/**
+ * Encrypt a string or Uint8Array using AES-256-GCM into a base64 envelope (12B IV + ciphertext).
+ * @param {Uint8Array} relayKeyBytes
+ * @param {string | Uint8Array} payload
+ * @returns {Promise<string>}
+ */
+export async function encryptRelayEnvelope(relayKeyBytes, payload) {
+  const subtle = globalThis.crypto.subtle;
+  const key = await subtle.importKey('raw', relayKeyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const plain = typeof payload === 'string' ? encoder.encode(payload) : payload;
+  const cipher = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  const combined = new Uint8Array(iv.length + cipher.length);
+  combined.set(iv, 0);
+  combined.set(cipher, iv.length);
+  return bytesToBase64(combined);
+}
+
+/**
+ * Decrypt a base64 AES-256-GCM envelope back to raw Uint8Array.
+ * @param {Uint8Array} relayKeyBytes
+ * @param {string} envelopeB64
+ * @returns {Promise<Uint8Array>}
+ */
+export async function decryptRelayEnvelope(relayKeyBytes, envelopeB64) {
+  const combined = base64ToBytes(envelopeB64);
+  if (combined.byteLength < 13) {
+    throw new Error('Truncated encrypted envelope');
+  }
+  const iv = combined.subarray(0, 12);
+  const cipher = combined.subarray(12);
+  const subtle = globalThis.crypto.subtle;
+  const key = await subtle.importKey('raw', relayKeyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+  const plain = await subtle.decrypt({ name: 'AES-GCM', iv }, key, cipher);
+  return new Uint8Array(plain);
 }
 
 /**
