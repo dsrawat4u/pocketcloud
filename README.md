@@ -1,59 +1,129 @@
 # PocketCloud
 
-Turn an old **iPhone, iPad, or Android tablet** sitting at home into a **$0-server-cost personal cloud** accessible from your laptop, main phone, or any web browser anywhere.
+Turn an old **iPhone, iPad, or Android tablet** sitting at home into a **$0-server-cost personal cloud** accessible from any laptop, phone, or web browser anywhere.
+
+[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/dsrawat4u/pocketcloud)
+
+*(Clicking **Deploy to Netlify** clones this template into **your own** GitHub and Netlify accounts — nothing is shared with anyone else's deployment or storage.)*
 
 ---
 
-## How It Works (No Server Storage Cost)
-- **GitHub + Netlify ($0)** host only the lightweight web app UI (`index.html` + static JS/CSS).
-- **Your home device** stores your files locally in browser storage (**OPFS** primary, **IndexedDB** fallback).
-- **WebRTC Peer-to-Peer** streams files directly between your laptop/main phone and your home device, verified with **SHA-256 checksums** and protected with **PBKDF2 + HMAC-SHA256 challenge-response auth**.
+## Architecture ($0 Server Storage Cost)
+
+```text
+[ Your Laptop / Main Phone ]
+        │  1. Loads static PWA UI from your Netlify site
+        │  2. Derives Peer ID + HMAC key locally (PBKDF2)
+        ▼
+  Encrypted WebRTC P2P DataChannel (64 KB chunks + SHA-256 verification)
+        │  (Direct peer-to-peer; files never touch GitHub or Netlify)
+        ▼
+[ Your Old iPhone / iPad / Android Tablet at Home ]
+        └─ Stores files locally in OPFS (primary) or IndexedDB (fallback)
+```
+
+* **Zero shared backend:** Each person deploys their own static copy on Netlify (Free plan) and runs **Home Vault** on their own home device.
+* **Any file type:** Photos, videos, PDFs, archives, documents — organized into folders with client-side image/video thumbnails and `.zip` backup export.
+* **Security:** PBKDF2 (100,000 iterations, SHA-256) derives an unguessable signaling Peer ID and an HMAC-SHA256 challenge-response key from your `Vault Name + Master Password`. Your password is never transmitted to signaling servers.
 
 ---
 
-## Deploy to GitHub + Netlify (2 Minutes)
-1. Push this repository to a GitHub repo:
+## Option 1: One-Click Deploy Your Own Copy (Recommended)
+
+1. Click the **Deploy to Netlify** button at the top of this README (or open `https://app.netlify.com/start/deploy?repository=https://github.com/dsrawat4u/pocketcloud`).
+2. Sign in to GitHub & Netlify and let Netlify clone the repo into your own GitHub account.
+3. Netlify reads `netlify.toml` automatically:
+   * **Build command:** *(empty — zero-build static PWA)*
+   * **Publish directory:** `.`
+4. Open your new `https://<your-site>.netlify.app` URL. Keep that URL personal so only you use your Netlify bandwidth quota.
+
+---
+
+## Option 2: Manual GitHub + Netlify Setup
+
+1. Fork or clone this repo to your own GitHub account:
    ```bash
-   git init
-   git add .
-   git commit -m "Initial PocketCloud app"
-   git remote add origin https://github.com/<your-username>/<your-repo>.git
+   git clone https://github.com/dsrawat4u/pocketcloud.git
+   cd pocketcloud
+   ```
+2. Push to your own GitHub repository:
+   ```bash
+   git remote set-url origin https://github.com/<your-username>/<your-repo>.git
    git push -u origin main
    ```
-2. Log into **Netlify** -> **Add new site** -> **Import an existing project** -> choose **GitHub** and select this repo.
-3. Netlify reads `netlify.toml` automatically:
-   - Build command: *(leave empty — zero-build static PWA)*
-   - Publish directory: `.`
-4. Click **Deploy site**. Your app will be live at `https://<your-site>.netlify.app`.
+3. In [app.netlify.com](https://app.netlify.com): **Add new site -> Import an existing project -> GitHub**, select your repo, leave **Build command** blank, set **Publish directory** to `.`, and deploy.
 
 ---
 
-## Setup on Your Home Device (Old iPhone, iPad, or Android Tablet)
-1. Open your Netlify URL on the home device:
-   - **iPhone / iPad (Safari):** Tap **Share -> Add to Home Screen** (important: iOS protects storage better for Home Screen PWAs).
-   - **Android (Chrome):** Tap **Menu -> Install App**.
-2. Open the **Home Vault** tab, enter a **Vault Name** (e.g. `home-iphone`), a **Master Password**, and enable **Auto-start vault when page opens**.
-3. Tap **Start Home Vault**.
-4. Keep the device plugged in, set **Auto-Lock -> Never**, and tap **Dim Screen (Always-On)** to keep OLED/battery wear low.
-   - *Battery tip:* If your device doesn't have an 80% charge limit setting, plug the charger into a smart plug on an on/off schedule so the battery doesn't sit at 100% continuously.
+## Run Locally for Development
 
----
+No `npm install` or build step is required (zero runtime npm dependencies):
 
-## Access From Any Device Anywhere
-1. Open the same Netlify URL on your laptop, main phone, or tablet.
-2. In **Remote Access**, enter the exact same **Vault Name** and **Master Password** and tap **Connect to Vault**.
-3. Drag & drop or pick photos, videos, or any files to upload. Wait for **"Verified & saved"** before deleting originals from your main phone.
+```bash
+python3 -m http.server 8080
+# Open http://localhost:8080
+```
 
----
+*(Note: Web Crypto APIs and Service Workers require `https://` or `http://localhost`.)*
 
-## Strict Firewalls / Cellular CGNAT (Optional TURN Fallback)
-Most connections work directly peer-to-peer at **$0** using free STUN servers. If your mobile carrier or office Wi-Fi blocks direct P2P:
-1. Tap **Network / TURN** in the top bar.
-2. Enter free-tier TURN credentials (e.g. Cloudflare Realtime TURN gives 1 TB/month free).
+Run automated unit & protocol tests (requires Node.js 20+):
 
----
-
-## Run Tests Locally
 ```bash
 npm test
+```
+
+---
+
+## Setting Up Your Home Device (Old iPhone, iPad, or Android Tablet)
+
+1. Open your deployed `https://<your-site>.netlify.app` URL on the home device:
+   * **iPhone / iPad (Safari):** Tap **Share -> Add to Home Screen** (installing as a Home Screen PWA helps iOS preserve local browser storage).
+   * **Android (Chrome):** Tap **Menu -> Install App**.
+2. Open the installed app and switch to the **Home Vault** tab.
+3. Enter:
+   * **Vault Name:** e.g. `home-iphone` (if you run two devices, name the second `home-tablet`).
+   * **Master Password:** choose a strong password.
+   * Check **Auto-start vault when page opens**.
+4. Tap **Start Home Vault**.
+5. Keep the home device online:
+   * Set device **Auto-Lock -> Never**.
+   * Plug in power (ideally enable an 80% battery protection setting or use a timer smart plug so the battery isn't held at 100% 24/7).
+   * Tap **Dim Screen (Always-On)** to activate the pure-black OLED Wake-Lock overlay.
+
+---
+
+## Accessing From Any Device Anywhere
+
+1. Open your same `https://<your-site>.netlify.app` URL on your laptop, main phone, or another browser.
+2. Stay on **Remote Access**, enter the exact same **Vault Name** and **Master Password**, and tap **Connect to Vault**.
+3. Drag & drop or pick files/photos/videos to push them directly to your home device.
+4. Wait until each upload shows **Verified & saved** (SHA-256 confirmed) before deleting originals from your phone.
+5. Click any file to preview or **Download** it back, or use **Export Backup (.zip)** on the Home Vault device to save a full archive.
+
+---
+
+## Troubleshooting & Optional TURN Relay
+
+* **Home Vault shows "unavailable-id" or "offline":** Make sure only one tab/device is hosting that exact `Vault Name + Master Password`, and verify the home device screen is awake on the app.
+* **Strict cellular networks / corporate Wi-Fi:** Most home-to-mobile connections work directly P2P using free STUN servers ($0). If your carrier's CGNAT blocks direct WebRTC connections, tap **Network / TURN** in the top bar and add free-tier TURN credentials (for example, Cloudflare Realtime TURN provides 1 TB/month free).
+
+---
+
+## Project Structure
+
+```text
+├── index.html          # PWA shell & dual-mode UI (Remote Access + Home Vault)
+├── manifest.json       # Web App Manifest for iOS / Android Home Screen install
+├── netlify.toml        # Netlify static publish & cache/security headers
+├── sw.js               # Service Worker for app-shell caching
+├── styles/app.css      # Responsive dark UI & pure-black OLED screensaver
+├── assets/             # App icons (SVG + PNG)
+├── src/
+│   ├── app.js          # UI controller, Wake Lock, queue, preview modal, ZIP export
+│   ├── crypto.js       # PBKDF2 key/ID derivation, HMAC challenge-response, SHA-256
+│   ├── protocol.js     # Binary 64 KB chunk framing & JSON control message definitions
+│   ├── storage.js      # VaultStore with OPFS primary, IndexedDB fallback, ZIP builder
+│   ├── thumbnails.js   # Client-side image/video thumbnail generator
+│   └── webrtc.js       # PeerJS WebRTC sessions, backpressure & auto-reconnect
+└── tests/              # Node built-in test suite (npm test)
 ```
