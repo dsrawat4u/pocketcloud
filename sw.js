@@ -1,18 +1,18 @@
 const CACHE_NAME = 'pocketcloud-v1';
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/styles/app.css',
-  '/src/app.js',
-  '/src/crypto.js',
-  '/src/protocol.js',
-  '/src/storage.js',
-  '/src/thumbnails.js',
-  '/src/webrtc.js',
-  '/assets/icon.svg',
-  '/assets/icon-192.png',
-  '/assets/icon-512.png'
+  './',
+  './index.html',
+  './manifest.json',
+  './styles/app.css',
+  './src/app.js',
+  './src/crypto.js',
+  './src/protocol.js',
+  './src/storage.js',
+  './src/thumbnails.js',
+  './src/webrtc.js',
+  './assets/icon.svg',
+  './assets/icon-192.png',
+  './assets/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
