@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketcloud-v5';
+const CACHE_NAME = 'pocketcloud-v6';
 const APP_SHELL = [
   './',
   './index.html',

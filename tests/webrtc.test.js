@@ -187,3 +187,65 @@ test('RemoteClientSession rejects wrong master password', async () => {
     cleanup();
   }
 });
+
+test('VaultHostSession screen share and vault update notify connected RemoteClientSession', async () => {
+  const cleanup = installMockPeerNetwork();
+  try {
+    const secrets = await deriveVaultSecrets('parent-iphone', 'parent-pass-99');
+    const store = new VaultStore(new MemoryStorageDriver());
+
+    const host = new VaultHostSession({
+      peerId: secrets.peerId,
+      authKeyBytes: secrets.authKeyBytes,
+      vaultLabel: secrets.normalizedName,
+      deviceName: 'Parent iPhone',
+      vaultStore: store
+    });
+    host.start();
+    await new Promise((r) => setTimeout(r, 20));
+
+    let vaultUpdatedCount = 0;
+    let screenStopped = false;
+    let receivedFrame = null;
+
+    const client = new RemoteClientSession({
+      targetPeerId: secrets.peerId,
+      authKeyBytes: secrets.authKeyBytes,
+      clientName: 'Helper MacBook',
+      onVaultUpdated: () => {
+        vaultUpdatedCount += 1;
+      },
+      onScreenFrame: (dataUrl) => {
+        receivedFrame = dataUrl;
+      },
+      onScreenStop: () => {
+        screenStopped = true;
+      }
+    });
+    await client.connect();
+
+    host.notifyClientsUpdated();
+    const fakeStream = {
+      getVideoTracks: () => [{ addEventListener: () => {}, stop: () => {} }],
+      getTracks: () => [{ stop: () => {} }]
+    };
+    host.startScreenShare(fakeStream);
+    // Simulate a screen frame message sent to connected client
+    for (const [conn] of host.clients.entries()) {
+      conn.send(JSON.stringify({ type: 'SCREEN_FRAME', dataUrl: 'data:image/jpeg;base64,abc' }));
+    }
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(vaultUpdatedCount, 1);
+    assert.equal(receivedFrame, 'data:image/jpeg;base64,abc');
+
+    host.stopScreenShare();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(screenStopped, true);
+
+    client.disconnect();
+    host.stop();
+  } finally {
+    cleanup();
+  }
+});

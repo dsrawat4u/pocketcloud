@@ -196,10 +196,17 @@ async function startHomeVault() {
       onVaultChange: () => refreshLocalVaultUI()
     });
 
+    state.vaultSession.onScreenStateChange = (active) => {
+      el('shareScreenBtn').classList.toggle('hidden', active);
+      el('stopScreenBtn').classList.toggle('hidden', !active);
+    };
+
     state.vaultSession.start();
     el('startVaultBtn').classList.add('hidden');
     el('stopVaultBtn').classList.remove('hidden');
     el('dimScreenBtn').classList.remove('hidden');
+    el('shareScreenBtn').classList.remove('hidden');
+    el('stopScreenBtn').classList.add('hidden');
     await requestWakeLock();
     await refreshLocalVaultUI();
   } catch (err) {
@@ -217,7 +224,34 @@ function stopHomeVault() {
   el('startVaultBtn').classList.remove('hidden');
   el('stopVaultBtn').classList.add('hidden');
   el('dimScreenBtn').classList.add('hidden');
+  el('shareScreenBtn').classList.add('hidden');
+  el('stopScreenBtn').classList.add('hidden');
   setGlobalStatus('', 'Ready');
+}
+
+async function startDeviceScreenShare() {
+  if (!state.vaultSession) {
+    showToast('Start Home Vault first');
+    return;
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+    showToast('Browser screen sharing requires iOS 18+ Safari or a Desktop browser.');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 10, max: 15 }, width: { max: 1280 } },
+      audio: false
+    });
+    state.vaultSession.startScreenShare(stream);
+    showToast('Screen sharing started — helper can now view your screen');
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'NotAllowedError') {
+      showToast('Screen share permission cancelled or denied.');
+    } else {
+      showToast('Screen sharing is not supported on this mobile browser (Android Chrome blocks getDisplayMedia; use iOS 18+ Safari or Desktop).');
+    }
+  }
 }
 
 async function requestWakeLock() {
@@ -439,6 +473,31 @@ async function connectToRemoteVault() {
       onVaultUpdated: () => {
         refreshRemoteFolder(state.currentFolder).catch(() => {});
       },
+      onScreenStream: (stream) => {
+        const video = el('remoteScreenVideo');
+        const img = el('remoteScreenImg');
+        img.classList.add('hidden');
+        img.removeAttribute('src');
+        video.srcObject = stream;
+        video.classList.remove('hidden');
+        video.play().catch(() => {});
+        el('remoteScreenMode').textContent = 'Live Video • Direct P2P';
+        el('remoteScreenCard').classList.remove('hidden');
+      },
+      onScreenFrame: (dataUrl) => {
+        const video = el('remoteScreenVideo');
+        const img = el('remoteScreenImg');
+        video.classList.add('hidden');
+        video.srcObject = null;
+        img.src = dataUrl;
+        img.classList.remove('hidden');
+        el('remoteScreenMode').textContent = 'Live Mirror • Encrypted Relay';
+        el('remoteScreenCard').classList.remove('hidden');
+      },
+      onScreenStop: () => {
+        hideRemoteScreenMirror();
+        showToast('Device stopped screen sharing');
+      },
       onStatus: ({ state: s, message, storageStats, latencyMs }) => {
         setGlobalStatus(s === 'connected' ? 'connected' : s, message || s);
         if (storageStats) {
@@ -476,11 +535,22 @@ async function connectToRemoteVault() {
   }
 }
 
+function hideRemoteScreenMirror() {
+  const video = el('remoteScreenVideo');
+  const img = el('remoteScreenImg');
+  video.srcObject = null;
+  video.classList.add('hidden');
+  img.removeAttribute('src');
+  img.classList.add('hidden');
+  el('remoteScreenCard').classList.add('hidden');
+}
+
 function disconnectRemoteVault() {
   if (state.remoteSession) {
     state.remoteSession.disconnect();
     state.remoteSession = null;
   }
+  hideRemoteScreenMirror();
   state.remoteListing = null;
   el('remoteBrowserArea').classList.add('hidden');
   el('remoteConnectCard').classList.remove('hidden');
@@ -868,7 +938,14 @@ function wireEvents() {
     el('linkFolderBtn').addEventListener('click', linkLocalDirectory);
   }
   el('startVaultBtn').addEventListener('click', startHomeVault);
+  el('shareScreenBtn').addEventListener('click', startDeviceScreenShare);
+  el('stopScreenBtn').addEventListener('click', () => state.vaultSession?.stopScreenShare());
   el('stopVaultBtn').addEventListener('click', stopHomeVault);
+  el('remoteScreenHideBtn').addEventListener('click', hideRemoteScreenMirror);
+  el('remoteScreenFullscreenBtn').addEventListener('click', () => {
+    const stage = el('remoteScreenStage');
+    stage.requestFullscreen?.().catch(() => {});
+  });
   el('dimScreenBtn').addEventListener('click', enterScreensaver);
   el('screensaverOverlay').addEventListener('click', exitScreensaver);
   el('vaultLocalPhotoInput').addEventListener('change', (e) => {

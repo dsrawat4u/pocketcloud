@@ -143,6 +143,10 @@ export class VaultHostSession {
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
     this.clients = new Map(); // conn -> { authenticated, nonce, clientName, uploads: Map }
+    this.screenStream = null;
+    this.mediaCalls = new Set();
+    this.screenTimer = null;
+    this.onScreenStateChange = null;
   }
 
   start() {
@@ -291,6 +295,9 @@ export class VaultHostSession {
           storageStats: await this.vaultStore.getStats()
         })
       );
+      if (this.screenStream) {
+        conn.send(JSON.stringify({ type: MSG.SCREEN_START }));
+      }
       return;
     }
 
@@ -412,6 +419,20 @@ export class VaultHostSession {
         this.onLog(`Sent ${result.item.name} to ${ctx.clientName}`);
         break;
       }
+      case MSG.SCREEN_SUBSCRIBE: {
+        if (this.screenStream && this.peer?.open && msg.mediaPeerId) {
+          try {
+            const call = this.peer.call(msg.mediaPeerId, this.screenStream);
+            this.mediaCalls.add(call);
+            call.on('close', () => this.mediaCalls.delete(call));
+            call.on('error', () => this.mediaCalls.delete(call));
+            this.onLog(`Streaming live screen video to ${ctx.clientName}`);
+          } catch (err) {
+            this.onLog(`Screen video call failed: ${err.message}`);
+          }
+        }
+        break;
+      }
       default:
         break;
     }
@@ -429,7 +450,91 @@ export class VaultHostSession {
     }
   }
 
+  startScreenShare(stream) {
+    this.stopScreenShare();
+    this.screenStream = stream;
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      track.addEventListener('ended', () => this.stopScreenShare());
+    }
+    this.onLog('Screen mirror started');
+    this.onScreenStateChange?.(true);
+
+    for (const [conn, ctx] of this.clients.entries()) {
+      if (ctx.authenticated && conn.open) {
+        conn.send(JSON.stringify({ type: MSG.SCREEN_START }));
+      }
+    }
+
+    // Relay snapshot loop for clients connected via Encrypted Relay (e.g. SIM <-> Wi-Fi)
+    if (typeof document !== 'undefined') {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      video.play().catch(() => {});
+
+      const canvas = document.createElement('canvas');
+      let busy = false;
+
+      this.screenTimer = setInterval(async () => {
+        if (!this.screenStream || busy || video.videoWidth === 0) return;
+        const relayClients = Array.from(this.clients.entries()).filter(
+          ([c, ctx]) => ctx.authenticated && c.open && !c.dataChannel && typeof c.flush === 'function'
+        );
+        if (relayClients.length === 0) return;
+
+        busy = true;
+        try {
+          const scale = Math.min(1, 720 / video.videoWidth);
+          canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+          canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+          const ctx2d = canvas.getContext('2d');
+          if (ctx2d) {
+            ctx2d.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.52);
+            const payload = JSON.stringify({ type: MSG.SCREEN_FRAME, dataUrl, ts: Date.now() });
+            await Promise.all(
+              relayClients.map(([c]) => Promise.resolve(c.send(payload)).catch(() => {}))
+            );
+          }
+        } finally {
+          busy = false;
+        }
+      }, 1500);
+    }
+  }
+
+  stopScreenShare() {
+    clearInterval(this.screenTimer);
+    this.screenTimer = null;
+    for (const call of this.mediaCalls) {
+      try {
+        call.close();
+      } catch {}
+    }
+    this.mediaCalls.clear();
+    if (this.screenStream) {
+      for (const track of this.screenStream.getTracks()) {
+        try {
+          track.stop();
+        } catch {}
+      }
+      this.screenStream = null;
+      this.onLog('Screen mirror stopped');
+      this.onScreenStateChange?.(false);
+      for (const [conn, ctx] of this.clients.entries()) {
+        if (ctx.authenticated && conn.open) {
+          try {
+            conn.send(JSON.stringify({ type: MSG.SCREEN_STOP }));
+          } catch {}
+        }
+      }
+    }
+  }
+
   stop() {
+    this.stopScreenShare();
     this.destroyed = true;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -469,7 +574,10 @@ export class RemoteClientSession {
     clientName,
     netConfig,
     onStatus,
-    onVaultUpdated
+    onVaultUpdated,
+    onScreenStream,
+    onScreenFrame,
+    onScreenStop
   }) {
     this.targetPeerId = targetPeerId;
     this.authKeyBytes = authKeyBytes;
@@ -479,9 +587,13 @@ export class RemoteClientSession {
     this.netConfig = netConfig || {};
     this.onStatus = onStatus || (() => {});
     this.onVaultUpdated = onVaultUpdated || (() => {});
+    this.onScreenStream = onScreenStream || (() => {});
+    this.onScreenFrame = onScreenFrame || (() => {});
+    this.onScreenStop = onScreenStop || (() => {});
 
     this.peer = null;
     this.conn = null;
+    this.mediaCall = null;
     this.relayLoop = null;
     this.transport = 'p2p';
     this.pingTimer = null;
@@ -631,6 +743,17 @@ export class RemoteClientSession {
         this.attachConnection(this.conn, 'p2p', timeout, fail, resolve);
       });
 
+      this.peer.on('call', (call) => {
+        this.mediaCall = call;
+        call.answer();
+        call.on('stream', (stream) => {
+          this.onScreenStream(stream);
+        });
+        call.on('close', () => {
+          this.onScreenStop();
+        });
+      });
+
       this.peer.on('error', (err) => {
         if (err?.type === 'peer-unavailable') {
           fail(new Error('Home Vault is offline or Vault Name/Password did not match.'));
@@ -682,6 +805,23 @@ export class RemoteClientSession {
   routeMessage(msg) {
     if (msg.type === MSG.VAULT_UPDATED) {
       this.onVaultUpdated();
+      return;
+    }
+
+    if (msg.type === MSG.SCREEN_START) {
+      if (this.transport === 'p2p' && this.peer?.id && this.conn?.open) {
+        this.conn.send(JSON.stringify({ type: MSG.SCREEN_SUBSCRIBE, mediaPeerId: this.peer.id }));
+      }
+      return;
+    }
+
+    if (msg.type === MSG.SCREEN_FRAME) {
+      if (msg.dataUrl) this.onScreenFrame(msg.dataUrl);
+      return;
+    }
+
+    if (msg.type === MSG.SCREEN_STOP) {
+      this.onScreenStop();
       return;
     }
 
@@ -853,6 +993,10 @@ export class RemoteClientSession {
     this.closed = true;
     this.stopHeartbeat();
     this.rejectAllPending(new Error('Disconnected'));
+    try {
+      this.mediaCall?.close();
+    } catch {}
+    this.mediaCall = null;
     if (this.relayLoop) {
       this.relayLoop.stop();
       this.relayLoop = null;
