@@ -25,7 +25,7 @@ Turn an old **iPhone, iPad, or Android tablet** sitting at home into a **$0-serv
 * **Zero shared backend:** Each person deploys their own static copy + built-in encrypted relay function on Netlify (Free plan) and runs **Home Vault** on their own home device.
 * **Works across SIM <-> Wi-Fi automatically:** Tries direct WebRTC P2P first ($0 Netlify bandwidth); if cellular CGNAT or a firewall blocks P2P, automatically falls back to **AES-256-GCM encrypted chunks** via `/.netlify/functions/relay` (using built-in Netlify Blobs, zero extra signups).
 * **Any file type & folder linking:** Photos, videos, PDFs, archives, documents — share selected gallery photos/files on iOS, or grant live folder access on Mac/Windows/Android Chrome (`Allow Folder Access`), plus `.zip` backup export.
-* **Live Screen Mirroring (Remote Guidance):** Tap **Share Screen (Mirror)** on an iOS 18+ Safari or Desktop Home Vault so a helper connected in **Remote Access** can view the screen live to guide parents/family *(note: Android Chrome blocks `getDisplayMedia` screen capture in mobile browsers)*.
+* **ScreenTime (Live Remote Guidance):** Tap **Share ScreenTime** on an iOS 18+ Safari or Desktop Home Vault so a helper connected in **Remote Access** can view the screen live to guide parents/family *(note: Android Chrome blocks `getDisplayMedia`, and iOS Safari stops web screen capture if Safari is minimized — cross-app iPhone capture requires a native ReplayKit app)*.
 * **Security:** PBKDF2 (100,000 iterations, SHA-256) derives an unguessable signaling Peer ID, an HMAC-SHA256 challenge-response key, and an AES-256-GCM relay encryption key from your `Vault Name + Master Password`. Your password is never transmitted to servers.
 
 ---

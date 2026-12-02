@@ -455,9 +455,14 @@ export class VaultHostSession {
     this.screenStream = stream;
     const track = stream.getVideoTracks()[0];
     if (track) {
-      track.addEventListener('ended', () => this.stopScreenShare());
+      track.addEventListener('ended', () => {
+        if (this.screenStream) {
+          this.onLog('ScreenTime ended by user or device OS');
+          this.stopScreenShare('ended');
+        }
+      });
     }
-    this.onLog('Screen mirror started');
+    this.onLog('ScreenTime started');
     this.onScreenStateChange?.(true);
 
     for (const [conn, ctx] of this.clients.entries()) {
@@ -471,14 +476,22 @@ export class VaultHostSession {
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
+      video.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+      document.body.appendChild(video);
       video.srcObject = stream;
       video.play().catch(() => {});
+      this._screenVideoEl = video;
 
       const canvas = document.createElement('canvas');
       let busy = false;
 
-      this.screenTimer = setInterval(async () => {
-        if (!this.screenStream || busy || video.videoWidth === 0) return;
+      const captureAndSend = async () => {
+        if (!this.screenStream || busy) return;
+        if (video.paused) {
+          await video.play().catch(() => {});
+        }
+        if (video.videoWidth === 0) return;
+
         const relayClients = Array.from(this.clients.entries()).filter(
           ([c, ctx]) => ctx.authenticated && c.open && !c.dataChannel && typeof c.flush === 'function'
         );
@@ -501,13 +514,43 @@ export class VaultHostSession {
         } finally {
           busy = false;
         }
-      }, 1500);
+      };
+
+      // Use a Web Worker timer when available so backgrounded desktop tabs aren't throttled
+      if (typeof Worker === 'function' && typeof Blob === 'function') {
+        try {
+          const workerCode = 'setInterval(() => postMessage("tick"), 1200);';
+          const workerUrl = URL.createObjectURL(new Blob([workerCode], { type: 'application/javascript' }));
+          const worker = new Worker(workerUrl);
+          worker.onmessage = captureAndSend;
+          this._screenWorker = { worker, workerUrl };
+          return;
+        } catch {
+          // Fall back to main-thread interval
+        }
+      }
+
+      this.screenTimer = setInterval(captureAndSend, 1200);
     }
   }
 
-  stopScreenShare() {
+  stopScreenShare(reason = 'manual') {
     clearInterval(this.screenTimer);
     this.screenTimer = null;
+    if (this._screenWorker) {
+      try {
+        this._screenWorker.worker.terminate();
+        URL.revokeObjectURL(this._screenWorker.workerUrl);
+      } catch {}
+      this._screenWorker = null;
+    }
+    if (this._screenVideoEl) {
+      try {
+        this._screenVideoEl.srcObject = null;
+        this._screenVideoEl.remove();
+      } catch {}
+      this._screenVideoEl = null;
+    }
     for (const call of this.mediaCalls) {
       try {
         call.close();
@@ -521,12 +564,12 @@ export class VaultHostSession {
         } catch {}
       }
       this.screenStream = null;
-      this.onLog('Screen mirror stopped');
+      this.onLog('ScreenTime stopped');
       this.onScreenStateChange?.(false);
       for (const [conn, ctx] of this.clients.entries()) {
         if (ctx.authenticated && conn.open) {
           try {
-            conn.send(JSON.stringify({ type: MSG.SCREEN_STOP }));
+            conn.send(JSON.stringify({ type: MSG.SCREEN_STOP, reason }));
           } catch {}
         }
       }
@@ -821,7 +864,7 @@ export class RemoteClientSession {
     }
 
     if (msg.type === MSG.SCREEN_STOP) {
-      this.onScreenStop();
+      this.onScreenStop(msg.reason || 'manual');
       return;
     }
 

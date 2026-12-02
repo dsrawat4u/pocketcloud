@@ -235,7 +235,7 @@ async function startDeviceScreenShare() {
     return;
   }
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-    showToast('Browser screen sharing requires iOS 18+ Safari or a Desktop browser.');
+    showToast('ScreenTime in browser requires iOS 18+ Safari or a Desktop browser.');
     return;
   }
   try {
@@ -244,12 +244,12 @@ async function startDeviceScreenShare() {
       audio: false
     });
     state.vaultSession.startScreenShare(stream);
-    showToast('Screen sharing started — helper can now view your screen');
+    showToast('ScreenTime started — helper can now view your screen');
   } catch (err) {
     if (err?.name === 'AbortError' || err?.name === 'NotAllowedError') {
-      showToast('Screen share permission cancelled or denied.');
+      showToast('ScreenTime permission cancelled or denied.');
     } else {
-      showToast('Screen sharing is not supported on this mobile browser (Android Chrome blocks getDisplayMedia; use iOS 18+ Safari or Desktop).');
+      showToast('ScreenTime is not supported on this mobile browser (Android Chrome blocks getDisplayMedia; use iOS 18+ Safari or Desktop).');
     }
   }
 }
@@ -481,7 +481,7 @@ async function connectToRemoteVault() {
         video.srcObject = stream;
         video.classList.remove('hidden');
         video.play().catch(() => {});
-        el('remoteScreenMode').textContent = 'Live Video • Direct P2P';
+        el('remoteScreenMode').textContent = 'ScreenTime • Direct P2P';
         el('remoteScreenCard').classList.remove('hidden');
       },
       onScreenFrame: (dataUrl) => {
@@ -491,12 +491,16 @@ async function connectToRemoteVault() {
         video.srcObject = null;
         img.src = dataUrl;
         img.classList.remove('hidden');
-        el('remoteScreenMode').textContent = 'Live Mirror • Encrypted Relay';
+        el('remoteScreenMode').textContent = 'ScreenTime • Encrypted Relay';
         el('remoteScreenCard').classList.remove('hidden');
       },
-      onScreenStop: () => {
+      onScreenStop: (reason) => {
         hideRemoteScreenMirror();
-        showToast('Device stopped screen sharing');
+        showToast(
+          reason === 'ended'
+            ? 'ScreenTime stopped (device minimized browser or ended broadcast)'
+            : 'Device stopped ScreenTime'
+        );
       },
       onStatus: ({ state: s, message, storageStats, latencyMs }) => {
         setGlobalStatus(s === 'connected' ? 'connected' : s, message || s);
